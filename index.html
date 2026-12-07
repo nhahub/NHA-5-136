@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Active Learning Platform</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2230; --muted:#667085; --line:#e4e7ec;
+          --accent:#2457d6; --ok:#12805c; --warn:#b54708; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background:var(--bg); color:var(--ink); }
+  header { padding:18px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px; display:grid; gap:20px;
+         grid-template-columns: 1.3fr 1fr; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  h2 { margin:0 0 12px; font-size:16px; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px; }
+  label.f { font-size:13px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+  select, input[type=number] { padding:6px 8px; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+  button { cursor:pointer; border:1px solid var(--line); background:#fff; color:var(--ink);
+           padding:8px 12px; border-radius:8px; font-size:14px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .item { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; }
+  .item p { margin:0 0 10px; line-height:1.45; font-size:15px; }
+  .opts { display:flex; flex-wrap:wrap; gap:8px; }
+  .opts button { font-size:13px; padding:6px 10px; }
+  .opts button:hover { border-color:var(--accent); color:var(--accent); }
+  .status { font-size:13px; color:var(--muted); min-height:20px; margin:8px 0; }
+  .status.ok { color:var(--ok); } .status.warn { color:var(--warn); }
+  .stats { display:flex; gap:12px; margin-bottom:14px; }
+  .stat { flex:1; border:1px solid var(--line); border-radius:10px; padding:10px; }
+  .stat b { display:block; font-size:22px; }
+  .stat span { font-size:12px; color:var(--muted); }
+  canvas { width:100%; height:260px; border:1px solid var(--line); border-radius:10px; }
+  .empty { color:var(--muted); font-size:14px; padding:12px 0; }
+  .wide { grid-column: 1 / -1; }
+  .muted { color:var(--muted); font-size:13px; margin:0 0 12px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; margin-bottom:14px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
+  tr.best td { background:#eef4ff; font-weight:600; }
+  .plot { width:100%; border:1px solid var(--line); border-radius:10px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text] { flex:1; min-width:240px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+  .steps { display:flex; gap:6px; margin:10px 0; flex-wrap:wrap; }
+  .step { font-size:12px; padding:4px 10px; border-radius:20px; border:1px solid var(--line); color:var(--muted); }
+  .step.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .step.done { background:#e7f6ef; border-color:#abe0c7; color:var(--ok); }
+  .bar { display:flex; align-items:center; gap:8px; font-size:13px; margin:4px 0; }
+  .bar span:first-child { width:80px; }
+  .bar div { height:10px; background:var(--accent); border-radius:5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Active Learning Platform</h1>
+  <p>The model picks the examples it is least sure about. You label them, it retrains and improves.</p>
+</header>
+
+<main>
+  <section>
+    <h2>Label examples</h2>
+    <div class="controls">
+      <label class="f">Strategy
+        <select id="strategy">
+          <option value="margin" selected>margin</option>
+          <option value="least_confidence">least_confidence</option>
+          <option value="entropy">entropy</option>
+          <option value="hybrid">hybrid</option>
+          <option value="random">random</option>
+        </select>
+      </label>
+      <label class="f">Batch size
+        <input id="k" type="number" min="1" max="50" value="10" style="width:70px">
+      </label>
+      <label class="f"><input id="auto" type="checkbox" checked> Auto-train after each batch</label>
+      <button class="primary" id="btnNext">Get next batch</button>
+      <button id="btnTrain">Train now</button>
+    </div>
+    <div class="status" id="status"></div>
+    <div id="items"><div class="empty">Press "Get next batch" to start.</div></div>
+  </section>
+
+  <section>
+    <h2>Progress</h2>
+    <div class="stats">
+      <div class="stat"><b id="sLabeled">0</b><span>labels given</span></div>
+      <div class="stat"><b id="sAcc">-</b><span>test accuracy</span></div>
+      <div class="stat"><b id="sF1">-</b><span>macro F1</span></div>
+    </div>
+    <canvas id="chart" width="600" height="260"></canvas>
+    <p class="empty">Each point is one training round: accuracy vs number of human labels.</p>
+  </section>
+  <section class="wide">
+    <h2>Train &amp; deploy on AWS SageMaker</h2>
+    <p class="muted">Sends the labels collected above to a <b>SageMaker Training Job</b> (scikit-learn container),
+      then deploys the trained model to a <b>SageMaker real-time endpoint</b> that classifies any headline.
+      Takes about 8&ndash;10 minutes.</p>
+    <div class="row">
+      <button class="primary" id="btnSM">Train on SageMaker &amp; deploy endpoint</button>
+      <span class="status" id="smStatus"></span>
+    </div>
+    <div class="steps">
+      <span class="step" data-s="uploading">1. Upload to S3</span>
+      <span class="step" data-s="training">2. Training Job</span>
+      <span class="step" data-s="deploying">3. Deploy endpoint</span>
+      <span class="step" data-s="ready">4. Endpoint ready</span>
+    </div>
+    <div id="smInfo" class="muted"></div>
+    <div class="row">
+      <input type="text" id="headline" placeholder="Type a news headline, e.g. Apple unveils a new iPhone with faster chip">
+      <button id="btnPredict">Classify with endpoint</button>
+    </div>
+    <div id="pred" style="margin-top:10px"></div>
+  </section>
+
+  <section class="wide">
+    <h2>Experiment results: strategy comparison</h2>
+    <p class="muted" id="resNote">AG News (4 classes, 20,000-text pool, 4,000 test texts). Mean over seeds.</p>
+    <table id="resTable"><thead><tr><th>Strategy</th><th>Accuracy</th><th>Macro F1</th>
+      <th>Labels to reach 80%</th><th>vs random</th></tr></thead><tbody></tbody></table>
+    <img class="plot" id="resPlot" alt="Learning curves for all strategies">
+  </section>
+</main>
+
+<script>
+let LABELS = [];
+let pending = 0;      // items in the current batch not yet labeled
+let busy = false;
+
+const $ = (id) => document.getElementById(id);
+
+function setStatus(msg, cls) {
+  const el = $("status");
+  el.textContent = msg || "";
+  el.className = "status" + (cls ? " " + cls : "");
+}
+
+// the AG News text has a few artifacts (e.g. "#39;" for an apostrophe)
+function clean(t) {
+  return t.replace(/#39;/g, "'").replace(/ amp;/g, "&").replace(/\\\$/g, "$");
+}
+
+const BASE = location.pathname.replace(/\/app(\/.*)?$/, "");
+async function api(path, opts) {
+  const r = await fetch(BASE + path, opts);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(body.detail || ("HTTP " + r.status));
+  return body;
+}
+
+async function getBatch() {
+  if (busy) return;
+  busy = true;
+  try {
+    const k = Math.max(1, Math.min(50, parseInt($("k").value) || 10));
+    const s = $("strategy").value;
+    const data = await api(`/query?k=${k}&strategy=${s}`);
+    LABELS = data.labels || LABELS;
+    renderItems(data.items);
+    const used = data.strategy_used || s;
+    const how = used === "random (warm-up)" ? `random warm-up until ${data.cold_start} labels, then ${s}`
+      : used !== s ? `random: no model yet, press Train now to use ${s}` : `strategy: ${s}`;
+    setStatus(data.items.length ? `Batch of ${data.items.length} ready (${how}).` : "No unlabeled examples left.", "ok");
+  } catch (e) {
+    setStatus("Could not get a batch: " + e.message, "warn");
+  } finally { busy = false; }
+}
+
+function renderItems(items) {
+  const box = $("items");
+  box.innerHTML = "";
+  pending = items.length;
+  if (!items.length) { box.innerHTML = '<div class="empty">Nothing to label.</div>'; return; }
+  items.forEach((it) => {
+    const card = document.createElement("div");
+    card.className = "item";
+    const p = document.createElement("p");
+    p.textContent = clean(it.text);
+    const opts = document.createElement("div");
+    opts.className = "opts";
+    LABELS.forEach((name, i) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.onclick = () => labelItem(it.idx, i, card);
+      opts.appendChild(b);
+    });
+    card.appendChild(p); card.appendChild(opts);
+    box.appendChild(card);
+  });
+}
+
+async function labelItem(idx, label, card) {
+  try {
+    const r = await api("/label", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idx, label }),
+    });
+    $("sLabeled").textContent = r.n_labeled;
+    card.remove();
+    pending -= 1;
+    if (pending === 0) {
+      if ($("auto").checked) { await train(true); await getBatch(); }
+      else setStatus("Batch finished. Press Train now or get the next batch.", "ok");
+    }
+  } catch (e) {
+    setStatus("Could not save label: " + e.message, "warn");
+  }
+}
+
+async function train(quiet) {
+  try {
+    const s = $("strategy").value;
+    const r = await api(`/train?strategy=${s}`, { method: "POST" });
+    $("sLabeled").textContent = r.n_labeled;
+    $("sAcc").textContent = (r.accuracy * 100).toFixed(1) + "%";
+    $("sF1").textContent = (r.macro_f1 * 100).toFixed(1) + "%";
+    if (!quiet) setStatus(`Trained on ${r.n_labeled} labels. Accuracy ${(r.accuracy*100).toFixed(1)}%.`, "ok");
+    await loadMetrics();
+  } catch (e) {
+    setStatus("Training skipped: " + e.message, "warn");
+  }
+}
+
+async function loadMetrics() {
+  try { drawChart(await api("/metrics")); } catch (e) { /* ignore */ }
+}
+
+function drawChart(rows) {
+  const c = $("chart"), g = c.getContext("2d");
+  const W = c.width, H = c.height, m = { l: 50, r: 16, t: 14, b: 34 };
+  g.clearRect(0, 0, W, H);
+  g.font = "12px system-ui, sans-serif";
+  g.strokeStyle = "#d0d5dd"; g.fillStyle = "#667085";
+  g.beginPath(); g.moveTo(m.l, m.t); g.lineTo(m.l, H - m.b); g.lineTo(W - m.r, H - m.b); g.stroke();
+  g.fillText("labels", W - m.r - 36, H - 10);
+  g.fillText("acc", 8, m.t + 10);
+  if (!rows.length) { g.fillText("No training rounds yet", W / 2 - 60, H / 2); return; }
+  const xs = rows.map(r => r.n_labeled), ys = rows.map(r => r.accuracy);
+  const xmax = Math.max(...xs, 10);
+  const ymin = Math.max(0, Math.min(...ys) - 0.05), ymax = Math.min(1, Math.max(...ys) + 0.05);
+  const X = v => m.l + (v / xmax) * (W - m.l - m.r);
+  const Y = v => H - m.b - ((v - ymin) / ((ymax - ymin) || 1)) * (H - m.t - m.b);
+  g.fillStyle = "#667085";
+  [ymin, (ymin + ymax) / 2, ymax].forEach(v => g.fillText((v * 100).toFixed(0) + "%", 6, Y(v) + 4));
+  [0, xmax / 2, xmax].forEach(v => g.fillText(Math.round(v), X(v) - 8, H - 16));
+  g.strokeStyle = "#2457d6"; g.lineWidth = 2; g.beginPath();
+  rows.forEach((r, i) => { const x = X(r.n_labeled), y = Y(r.accuracy); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+  g.stroke();
+  g.fillStyle = "#2457d6";
+  rows.forEach(r => { g.beginPath(); g.arc(X(r.n_labeled), Y(r.accuracy), 3.5, 0, 6.3); g.fill(); });
+}
+
+$("btnNext").onclick = getBatch;
+$("btnTrain").onclick = () => train(false);
+
+(async function init() {
+  try {
+    const h = await api("/health");
+    LABELS = h.labels;
+    const rows = await api("/metrics");
+    drawChart(rows);
+    if (rows.length) {
+      const last = rows[rows.length - 1];
+      $("sLabeled").textContent = last.n_labeled;
+      $("sAcc").textContent = (last.accuracy * 100).toFixed(1) + "%";
+      $("sF1").textContent = (last.macro_f1 * 100).toFixed(1) + "%";
+    }
+  } catch (e) { setStatus("Backend not reachable: " + e.message, "warn"); }
+})();
+const STAGES = ["uploading", "training", "deploying", "ready"];
+let smTimer = null;
+function fmtPct(v) { return (v * 100).toFixed(1) + "%"; }
+
+function renderSM(st) {
+  const i = STAGES.indexOf(st.stage);
+  document.querySelectorAll(".step").forEach((el) => {
+    const j = STAGES.indexOf(el.dataset.s);
+    el.className = "step" + (st.stage === "ready" || j < i ? " done" : j === i ? " on" : "");
+  });
+  const el = $("smStatus");
+  const msg = { idle: st.endpoint_ready ? "Endpoint is running." : "Not started.",
+    uploading: "Uploading data to S3...", training: "Training Job running" + (st.secondary ? " (" + st.secondary + ")" : "") + "...",
+    deploying: "Deploying endpoint (takes a few minutes)...", ready: "Endpoint ready.",
+    failed: "Failed: " + (st.error || "") }[st.stage] || st.stage;
+  el.textContent = msg;
+  el.className = "status" + (st.stage === "failed" ? " warn" : (st.stage === "ready" || st.endpoint_ready) ? " ok" : "");
+  const bits = [];
+  if (st.job) bits.push("Training job: <b>" + st.job + "</b>");
+  if (st.metrics) bits.push("SageMaker test accuracy: <b>" + fmtPct(st.metrics.accuracy) + "</b>, macro F1 <b>" + fmtPct(st.metrics.macro_f1) + "</b> on " + st.metrics.n_labeled + " labels");
+  if (st.endpoint) bits.push("Endpoint: <b>" + st.endpoint + "</b> (" + (st.endpoint_status || st.stage) + ")");
+  $("smInfo").innerHTML = bits.join(" &middot; ");
+  const running = ["uploading", "training", "deploying"].includes(st.stage);
+  $("btnSM").disabled = running;
+  clearTimeout(smTimer);
+  if (running) smTimer = setTimeout(loadSM, 5000);
+}
+
+async function loadSM() {
+  try { renderSM(await api("/sagemaker/status")); } catch (e) { $("smStatus").textContent = "SageMaker status unavailable: " + e.message; }
+}
+
+$("btnSM").onclick = async () => {
+  try { renderSM(await api("/sagemaker/train", { method: "POST" })); }
+  catch (e) { $("smStatus").textContent = "Could not start: " + e.message; $("smStatus").className = "status warn"; }
+};
+
+$("btnPredict").onclick = async () => {
+  const text = $("headline").value.trim();
+  if (!text) return;
+  $("pred").innerHTML = '<span class="muted">Calling endpoint...</span>';
+  try {
+    const r = await api("/predict", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+    $("pred").innerHTML = "<div style='margin-bottom:6px'>Prediction: <b>" + r.label + "</b></div>" +
+      Object.entries(r.probs).map(([k, v]) => `<div class="bar"><span>${k}</span><div style="width:${Math.max(2, v * 300)}px"></div><span>${fmtPct(v)}</span></div>`).join("");
+  } catch (e) { $("pred").innerHTML = '<span class="status warn">' + e.message + "</span>"; }
+};
+
+async function loadResults() {
+  try {
+    const res = await api("/results");
+    const rows = Object.entries(res).map(([s, r]) => ({ s, n: r.n_labeled[r.n_labeled.length - 1], acc: r.accuracy[r.accuracy.length - 1],
+      f1: r.macro_f1[r.macro_f1.length - 1], reach: r.labels_to_80, seeds: r.seeds }));
+    const base = (rows.find((r) => r.s === "random") || rows[0]).acc;
+    const best = Math.max(...rows.map((r) => r.acc));
+    rows.sort((a, b) => b.acc - a.acc);
+    $("resTable").querySelector("tbody").innerHTML = rows.map((r) => `<tr class="${r.acc === best ? "best" : ""}"><td>${r.s}</td><td>${fmtPct(r.acc)}</td>
+      <td>${fmtPct(r.f1)}</td><td>${r.reach ?? "-"}</td><td>${r.s === "random" ? "baseline" : (r.acc - base >= 0 ? "+" : "") + ((r.acc - base) * 100).toFixed(1) + " pts"}</td></tr>`).join("");
+    $("resNote").textContent = `AG News (4 classes, 20,000-text pool, 4,000 test texts). Accuracy after ${rows[0].n} labels, mean over ${rows[0].seeds} seeds.`;
+    $("resPlot").src = BASE + "/results/plot";
+  } catch (e) { $("resNote").textContent = "Results not available: " + e.message; }
+}
+loadResults();
+loadSM();
+</script>
+</body>
+</html>

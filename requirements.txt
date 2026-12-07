@@ -1,0 +1,9 @@
+numpy
+scipy
+scikit-learn
+matplotlib
+datasets
+fastapi
+uvicorn[standard]
+pydantic
+boto3
